@@ -47,12 +47,12 @@ export function split(audio: AudioBuffer, onEvent: (event: SplitEvent) => void):
       if (data.id !== id) return;
       if (data.kind === 'done') { worker.terminate(); resolve({ instrumental: data.stems.instrumental, vocals: data.stems.vocals }); }
       else if (data.kind === 'error') { worker.terminate(); reject(new Error(data.error)); }
-      else onEvent(data);
+      else if (data.kind !== 'loading') onEvent(data);
     };
     worker.onerror = () => { worker.terminate(); reject(new Error('分离失败，可能是内存不够。')); };
   });
   const left = audio.getChannelData(0).slice(), right = audio.getChannelData(1).slice();
-  const request: SplitRequest = { id, left, right };
+  const request: SplitRequest = { id, left, right, mode: 'demucs' };
   worker.postMessage(request, [left.buffer, right.buffer]);
   return { cancel: () => worker.terminate(), result };
 }

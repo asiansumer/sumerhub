@@ -82,11 +82,11 @@ export const tools: Tool[] = [
   {
     slug: 'vocal-split',
     name: '人声伴奏分离',
-    tagline: '把一首歌分成人声和伴奏，还能单独取出鼓、贝斯和其他乐器。',
+    tagline: '去掉人声，导出适合跟唱的伴奏。也能单独取出鼓、贝斯和其他乐器。',
     category: '音频',
     added: '2026.11',
-    source: { name: 'timcsy/demucs-web', url: 'https://github.com/timcsy/demucs-web' },
-    keywords: ['vocal', 'instrumental', 'stem', 'split', 'separate', 'demucs', 'karaoke', 'acapella', '人声', '伴奏', '分离', '消音', '去人声', '提取伴奏', '干声', '鼓', '贝斯', '分轨'],
+    source: { name: 'MelBand RoFormer', url: 'https://github.com/nomadkaraoke/python-audio-separator/blob/main/audio_separator/models.json' },
+    keywords: ['vocal', 'instrumental', 'stem', 'split', 'separate', 'demucs', 'melband', 'roformer', 'unwa', 'becruily', 'karaoke', 'acapella', '人声', '伴奏', '分离', '消音', '去人声', '提取伴奏', '干声', '鼓', '贝斯', '分轨'],
   },
   {
     slug: 'pdf-pages',
