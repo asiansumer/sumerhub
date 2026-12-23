@@ -10,7 +10,7 @@ import { allowFolder, canConnect, chooseFolder, filterEntries, findSong, forgetF
 import { parseLink } from './lib/link';
 import { buildLyrics, type Lyrics, type RawLyrics } from './lib/lyrics';
 import { MAX_FILE_SIZE, MAX_SECONDS, decode, openSource, type Source } from './lib/source';
-import { fingerprint, loadStems, saveStems, split, type SplitEvent } from './lib/stems';
+import { fingerprint, loadStems, saveStems, split, type SplitMode } from './lib/stems';
 import SingAlongPreview from './preview';
 import type { StemBuffers } from './studio';
 
@@ -26,10 +26,10 @@ type Brief = { id: string; title: string; artists: string[]; album: string; cove
 type Song = Brief & { raw: RawLyrics };
 type Audio = { key: string; source: Source; buffer: AudioBuffer; plain: boolean };
 type Split =
-  | { phase: 'download'; loaded: number; total: number }
-  | { phase: 'loading' }
-  | { phase: 'working'; gpu: boolean; done: number; total: number; since: number }
-  | { phase: 'error'; error: string };
+  | { phase: 'download'; stage: string; loaded: number; total: number }
+  | { phase: 'loading'; stage: string }
+  | { phase: 'working'; stage: string; gpu: boolean; done: number; total: number; since: number }
+  | { phase: 'error'; mode: SplitMode; error: string };
 type Library = { state: 'none' | 'locked' | 'ready'; name: string; entries: Entry[]; reading: boolean };
 
 const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
@@ -110,34 +110,39 @@ export default function SingAlong() {
 
   /* ---------- 打开音频 ---------- */
 
-  const startSplit = useCallback((target: Audio, mine: number) => {
-    setSplitting({ phase: 'loading' });
-    const job = split(target.buffer, (event: SplitEvent) => {
+  const startSplit = useCallback((target: Audio, mine: number, mode: SplitMode) => {
+    let stage = mode === 'blend' ? '双模型 1/2' : 'Demucs';
+    setSplitting({ phase: 'loading', stage });
+    const job = split(target.buffer, mode, event => {
       if (token.current !== mine) return;
-      if (event.kind === 'download') setSplitting({ phase: 'download', loaded: event.loaded, total: event.total });
-      else if (event.kind === 'ready') setSplitting({ phase: 'working', gpu: event.device === 'webgpu', done: 0, total: 0, since: performance.now() });
+      if (event.kind === 'loading') {
+        if (event.model.startsWith('becruily')) stage = '双模型 2/2';
+        setSplitting({ phase: 'loading', stage });
+      }
+      else if (event.kind === 'download') setSplitting({ phase: 'download', stage, loaded: event.loaded, total: event.total });
+      else if (event.kind === 'ready') setSplitting({ phase: 'working', stage, gpu: event.device === 'webgpu', done: 0, total: 0, since: performance.now() });
       else setSplitting(previous => previous?.phase === 'working' ? { ...previous, done: event.done, total: event.total } : previous);
     });
     run.current = job;
     job.result.then(async blobs => {
       if (token.current !== mine) return;
-      void saveStems(target.key, blobs);
+      void saveStems(target.key, mode, blobs);
       const [instrumental, vocals] = await Promise.all([decode(blobs.instrumental), decode(blobs.vocals)]);
       if (token.current !== mine) return;
       setStems({ instrumental, vocals }); setInstrumental(blobs.instrumental); setSplitting(null);
     }).catch(error => {
-      if (token.current === mine) setSplitting({ phase: 'error', error: error instanceof Error ? error.message : '分离失败。' });
+      if (token.current === mine) setSplitting({ phase: 'error', mode, error: error instanceof Error ? error.message : '分离失败。' });
     });
   }, []);
 
   /** 找上次分离好的伴奏，没有就开始分离。 */
-  const prepareStems = useCallback(async (target: Audio, mine: number) => {
-    const saved = await loadStems(target.key);
+  const prepareStems = useCallback(async (target: Audio, mine: number, mode: SplitMode = 'blend') => {
+    const saved = await loadStems(target.key, mode);
     if (token.current !== mine) return;
-    if (!saved) { startSplit(target, mine); return; }
+    if (!saved) { startSplit(target, mine, mode); return; }
     const [instrumental, vocals] = await Promise.all([decode(saved.instrumental), decode(saved.vocals)]);
     if (token.current !== mine) return;
-    setStems({ instrumental, vocals }); setInstrumental(saved.instrumental);
+    setStems({ instrumental, vocals }); setInstrumental(saved.instrumental); setSplitting(null);
   }, [startSplit]);
 
   const pick = useCallback(async (link: string): Promise<Song | null> => {
@@ -440,16 +445,20 @@ export default function SingAlong() {
               {splitting && splitting.phase !== 'error' ? (
                 <>
                   <span className="sing-chip-text">
-                    {splitting.phase === 'download' && splitting.loaded < splitting.total ? `第一次用，正在下载分离模型 ${Math.round(fraction * 100)}%`
-                      : splitting.phase !== 'working' ? '正在准备分离伴奏…'
-                      : `正在分离伴奏 ${Math.round(fraction * 100)}%${remaining !== null ? `，还要约 ${span(remaining)}` : ''}${splitting.gpu ? '' : '（没有显卡加速，会很慢）'}`}
+                    {splitting.stage} · {splitting.phase === 'download' && splitting.loaded < splitting.total ? `下载中 ${Math.round(fraction * 100)}%`
+                      : splitting.phase !== 'working' ? '正在准备…'
+                      : `分离伴奏 ${Math.round(fraction * 100)}%${remaining !== null ? `，本轮约剩 ${span(remaining)}` : ''}${splitting.gpu ? '' : '（CPU）'}`}
                     <small>可以先跟着原曲唱</small>
                   </span>
                   <i className="sing-chip-bar"><b style={{ width: `${fraction * 100}%` }} /></i>
                   <button className="link" onClick={treatAsBacking}>这已经是伴奏</button>
                 </>
               ) : splitting?.phase === 'error' ? (
-                <><span className="sing-chip-text"><span className="row-error">伴奏没有分出来：{splitting.error}</span><small>现在可以先用原曲录</small></span><button className="link" onClick={() => startSplit(audio, token.current)}>重试</button></>
+                <>
+                  <span className="sing-chip-text"><span className="row-error">{splitting.error}</span><small>现在可以先用原曲录</small></span>
+                  <button className="link" onClick={() => startSplit(audio, token.current, splitting.mode)}>重试</button>
+                  {splitting.mode === 'blend' && <button className="link" onClick={() => void prepareStems(audio, token.current, 'demucs')}>改用 Demucs</button>}
+                </>
               ) : audio.plain ? (
                 <><span className="sing-chip-text">当作伴奏直接用</span><button className="link" onClick={splitNow}>里面有人声，分离一下</button></>
               ) : stems ? <span className="sing-chip-text done">伴奏已分好</span> : null}
@@ -543,7 +552,7 @@ export default function SingAlong() {
           </section>}
 
           <DropArea accept={ACCEPT} maxSize={MAX_FILE_SIZE} multiple={false} onFiles={open}
-            title={folderMode === 'none' && library.state === 'none' ? '选一首歌的文件' : '或者把歌拖到这里'} hint=".ncm 和网易云下载的 MP3、FLAC 会自动对上歌词；自己的伴奏也可以" preview={<SingAlongPreview />} inputLabel="选择歌曲文件" />
+            title={folderMode === 'none' && library.state === 'none' ? '选一首歌的文件' : '或者把歌拖到这里'} hint="默认双模型分离伴奏，首次约 1.83 GB · 需要 WebGPU · 也可直接用自己的伴奏" preview={<SingAlongPreview />} inputLabel="选择歌曲文件" />
         </div>
         {fileMessage && <p className="message"><span className="row-error">{fileMessage}</span></p>}
       </div>
@@ -557,7 +566,7 @@ export default function SingAlong() {
       <p className="fine">
         滚动歌词用的是 <a href="https://github.com/amll-dev/applemusic-like-lyrics" target="_blank" rel="noopener noreferrer">AMLL</a>（AGPL-3.0），
         录音、多轨和导出用的是 <a href="https://github.com/naomiaro/waveform-playlist" target="_blank" rel="noopener noreferrer">waveform-playlist</a>（MIT），
-        伴奏分离同「人声伴奏分离」（<a href="https://github.com/timcsy/demucs-web" target="_blank" rel="noopener noreferrer">demucs-web</a>，MIT）。歌词来自网易云音乐。
+        伴奏分离默认用 MelBand RoFormer 双模型（Unwa + becruily），与「人声伴奏分离」共用模型缓存。分离失败时可改用 <a href="https://github.com/timcsy/demucs-web" target="_blank" rel="noopener noreferrer">demucs-web</a>（MIT）。歌词来自网易云音乐。
         本站按 AGPL-3.0 开源，<a href="https://github.com/asiansumer/sumerhub" target="_blank" rel="noopener noreferrer">源代码在 GitHub</a>。
       </p>
     </div>
