@@ -40,7 +40,7 @@ const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(Math.fl
 const span = (seconds: number) => seconds < 90 ? `${Math.max(1, Math.round(seconds))} 秒` : `${Math.round(seconds / 60)} 分钟`;
 
 export default function VocalSplit() {
-  const [mode, setMode] = useState<Mode>('unwa');
+  const [mode, setMode] = useState<Mode>('blend');
   const source = useRef<File | null>(null);
   const [job, setJob] = useState<Job | null>(null);
   const [message, setMessage] = useState('');
@@ -215,7 +215,7 @@ export default function VocalSplit() {
       </div>
 
       <dl className="notes">
-        <div><dt>自己唱</dt><dd>先用「纯伴奏」试听。想多保留前奏和间奏，可以试「双模型」，自动混合两次分离结果。两种模式都导出伴奏和人声两条 24 位 WAV。</dd></div>
+        <div><dt>自己唱</dt><dd>默认用「双模型」混合两次分离结果，尽量保留前奏和间奏。想更快试听，可以选「纯伴奏」。两种模式都导出伴奏和人声两条 24 位 WAV。</dd></div>
         <div><dt>单独取鼓和贝斯</dt><dd>选「多轨」，还能分别下载鼓、贝斯和其他乐器。电脑不支持 WebGPU 时，也可以用这个模式，CPU 处理会慢一些。</dd></div>
         <div><dt>本机处理</dt><dd>歌曲只在浏览器里处理，不会上传。选歌后按需下载模型，浏览器有空间时会缓存。双模型与纯伴奏共用第一个模型。建议用电脑上的新版 Chrome。</dd></div>
       </dl>
