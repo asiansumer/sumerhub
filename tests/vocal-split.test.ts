@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { encodeWav } from '../src/tools/vocal-split/lib/wav.ts';
+import { cacheKey, fingerprint, loadStems, readResult, saveStems } from '../src/tools/vocal-split/lib/stem-cache.ts';
 import { BANDS, FRAMES, RATE, STEP, WINDOW, WIDTH, hamming, Spectrum, starts, type Stereo } from '../src/tools/vocal-split/lib/roformer/spectrum.ts';
 import { finish } from '../src/tools/vocal-split/lib/roformer/mix.ts';
 import { readWeights } from '../src/tools/vocal-split/lib/roformer/weights.ts';
@@ -110,4 +111,47 @@ test('WAV 双声道的 16 位兼容输出与 24 位小端有符号输出', async
   assert.equal(wav.getUint16(34, true), 24);
   assert.equal(wav.getUint32(40, true), 12);
   assert.deepEqual([...new Uint8Array(wav.buffer, 44)], [255,255,127, 0,0,128, 0,0,192, 0,0,0]);
+});
+
+test('跟唱和分离按相同字节识别歌曲，文件名不参与匹配，保留旧键名', async () => {
+  const bytes = new Uint8Array([1, 2, 3]).buffer;
+  const id = await fingerprint(bytes);
+  assert.ok(id);
+  assert.equal(id, await fingerprint(new File([bytes], 'renamed.wav')));
+  assert.notEqual(id, await fingerprint(new File([new Uint8Array([1, 2, 4])], 'renamed.wav')));
+  assert.equal(cacheKey(id, 'blend'), 'sing-along:stems:blend:' + id);
+  assert.equal(cacheKey(id, 'demucs'), 'sing-along:stems:' + id);
+  assert.notEqual(cacheKey(id, 'unwa'), cacheKey(id, 'blend'));
+});
+
+test('共享双模型结果可供两个页面直接使用，损坏、截断、长度不符的分轨不能命中', async () => {
+  const wav = encodeWav(...pair(441), RATE, 24);
+  const stems = { instrumental: wav, vocals: wav };
+  for (const tool of ['sing-along', 'vocal-split'] as const) {
+    const cached = await readResult(stems, 'blend', tool);
+    assert.equal(cached?.duration, .01);
+    assert.equal(cached?.stems.instrumental, wav);
+    assert.equal(await readResult({ ...stems, vocals: new Blob([new Uint8Array(wav.size)]) }, 'blend', tool), null);
+    assert.equal(await readResult({ ...stems, vocals: wav.slice(0, 44) }, 'blend', tool), null);
+    assert.equal(await readResult({ ...stems, vocals: encodeWav(...pair(440), RATE, 24) }, 'blend', tool), null);
+  }
+});
+
+test('旧 Demucs 双轨仅供跟唱使用，完整多轨才能作为多轨结果导出', async () => {
+  const wav = encodeWav(...pair(441), RATE);
+  const old = { instrumental: wav, vocals: wav };
+  assert.ok(await readResult(old, 'demucs', 'sing-along'));
+  assert.equal(await readResult(old, 'demucs', 'vocal-split'), null);
+  assert.equal(await readResult(old, 'blend', 'sing-along'), null);
+  const full = { ...old, drums: wav, bass: wav, other: wav };
+  assert.ok(await readResult(full, 'demucs', 'vocal-split'));
+  assert.ok(await readResult(full, 'demucs', 'sing-along'));
+});
+
+test('无指纹或无法访问 IndexedDB 时，读取按未命中处理，写入给出失败状态', async () => {
+  const wav = encodeWav(...pair(10), RATE, 24);
+  for (const id of [null, 'unavailable']) {
+    assert.equal(await loadStems(id, 'blend', 'vocal-split'), null);
+    assert.equal(await saveStems(id, 'blend', { instrumental: wav, vocals: wav }), false);
+  }
 });
