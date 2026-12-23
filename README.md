@@ -13,7 +13,7 @@ Sumer 的个人工具箱：常用的网页小工具放在一起，打开即用�
 | 抠图 | `/tools/remove-bg` | 去掉照片背景，导出透明 PNG 或换成纯色背景。模型是 [BiRefNet](https://github.com/ZhengPeng7/BiRefNet) 的轻量版，另有一个抠镂空细节的备用模型 |
 | 音频分析 | `/tools/audio-analyze` | BPM、调性、Camelot 编号、响度（LUFS）、波形和试听。灵感来自 [Tunebat](https://tunebat.com/Analyzer) |
 | 音频转换 | `/tools/audio-convert` | MP3、WAV、FLAC、M4A、OGG 互转，也能从 MP4、MOV 等视频里取出声音；已经是目标格式时原样取出不重新编码。核心来自 [Mediabunny](https://github.com/Vanilagy/mediabunny) |
-| 人声伴奏分离 | `/tools/vocal-split` | 把一首歌分成人声、伴奏、鼓、贝斯、其他乐器，导出 WAV。模型是 Demucs v4，浏览器版本来自 [timcsy/demucs-web](https://github.com/timcsy/demucs-web)；优先用 WebGPU，没有就用单线程 wasm（很慢） |
+| 人声伴奏分离 | `/tools/vocal-split` | 默认用 MelBand RoFormer 分离伴奏和人声，也可切换到双模型或 Demucs 多轨，试听并下载 WAV |
 | 节拍器和调音器 | `/tools/metronome-tuner` | 节拍器（调度移植自 [cwilso/metronome](https://github.com/cwilso/metronome)）和调音器（[pitchy](https://github.com/ianprime0509/pitchy)）放在一个工具里，用标签切换，`#tuner` 直接打开调音器 |
 | 代码小工具 | `/tools/code-tools` | 五个标签：JSON 整理（含自动修复）、代码格式化（HTML、CSS、JS、SQL）、正则测试、Markdown 预览、JWT 解码。`#format`、`#regex`、`#markdown`、`#jwt` 直接打开对应标签 |
 | 生成与转换 | `/tools/generators` | 五个标签：二维码生成和识别、随机密码 / UUID / 短 ID、哈希（MD5、SHA-1、SHA-256、SHA-512，文字或文件）、颜色换算、时间戳转换。`#random`、`#hash`、`#color`、`#time` 直接打开对应标签 |
@@ -74,7 +74,7 @@ src/
     audio-analyze/         音频分析（tool.tsx、analyze.worker.ts、lib/ 里接入 BPM、调性、响度）
     audio-convert/         音频转换（tool.tsx、convert.worker.ts、lib/convert.ts 调用 Mediabunny）
     sing-along/            跟唱录音（tool.tsx 管链接、「我的下载」文件夹、文件和分离；studio.tsx 是整屏的录音台，lyrics-stage.tsx 是歌词舞台，用 AMLL 和 waveform-playlist；lib/ 里是链接识别、歌词整理、读文件和文件里的网易云歌曲 id、在下载文件夹里找歌、伴奏缓存）
-    vocal-split/           人声伴奏分离（tool.tsx、split.worker.ts 调用 demucs-web，lib/model.ts 下载并缓存模型，lib/wav.ts 写 WAV）
+    vocal-split/           人声伴奏分离（split.worker.ts 分派任务，lib/roformer/ 运行 MelBand，lib/model.ts 加载 Demucs，lib/wav.ts 写 WAV）
     metronome-tuner/       节拍器和调音器（tool.tsx 切换标签；metronome.tsx、tuner.tsx；lib/metronome.ts 是节拍调度）
     code-tools/            代码小工具（tool.tsx 列出标签；json.tsx、format.tsx、regex.tsx、markdown.tsx、jwt.tsx；highlight.tsx 给代码上色）
     generators/            生成与转换（tool.tsx 列出标签；qr.tsx、random.tsx、hash.tsx、color.tsx、time.tsx）
@@ -126,9 +126,21 @@ PDF 合并拆分使用 [`pdf-lib`](https://github.com/Hopding/pdf-lib)（MIT）�
 
 节拍器的调度方式移植自 [cwilso/metronome](https://github.com/cwilso/metronome)（MIT），调音器使用 [`pitchy`](https://github.com/ianprime0509/pitchy)（MIT）。
 
-人声伴奏分离使用 [`demucs-web`](https://github.com/timcsy/demucs-web)（MIT）：Meta 的 [Demucs v4](https://github.com/facebookresearch/demucs)（MIT）导出成 ONNX，STFT 和 iSTFT 在 JS 里做，用 ONNX Runtime Web 的 WebGPU 版运行。模型（180 MB）不在仓库和构建产物里，用的时候从 Hugging Face 的 `timcsy/demucs-web-onnx` 按固定版本下载，存进浏览器的 Cache Storage。在 MUSDB18 测试集的 50 段片段上，这个浏览器版本的中位数 SDR 是人声 8.7 dB、伴奏 13.6 dB，原版 Python Demucs 在同样的片段上是 8.9 和 13.4。
+人声伴奏分离有三种模式。歌曲在浏览器的 Worker 中处理，模型按需从 Hugging Face 下载。正常窗口且存储空间充足时会写入 Cache Storage。无痕模式或清理站点数据后可能需要重新下载。
 
-跟唱录音：滚动歌词使用 [AMLL](https://github.com/amll-dev/applemusic-like-lyrics)（`@applemusic-like-lyrics/core`、`react`、`lyric`，**AGPL-3.0-only**）显示和解析歌词，歌词后面按封面颜色流动的背景也是它的（`BackgroundRender`），它依赖 [PixiJS](https://github.com/pixijs/pixijs)（MIT）。录音、多轨波形、电平表、延迟补偿和导出 WAV 使用 [waveform-playlist](https://github.com/naomiaro/waveform-playlist)（MIT），它底下是 [Tone.js](https://github.com/Tonejs/Tone.js)（MIT）、[styled-components](https://github.com/styled-components/styled-components)（MIT）和 `@dnd-kit`（MIT）；录音流程照它的录音示例写。伴奏分离和「人声伴奏分离」是同一套（demucs-web），分离结果用 [`idb-keyval`](https://github.com/jakearchibald/idb-keyval)（Apache-2.0）存在浏览器里。歌名、歌词和封面由 `src/app/api/netease/route.ts` 向网易云音乐的公开接口代取（浏览器不能直接跨域请求），不取音频，不带账号信息。
+| 模式 | 模型和用途 | 首次下载 | 输出 |
+| --- | --- | --- | --- |
+| 纯伴奏（默认） | [Unwa Inst V1 (E) Plus](https://huggingface.co/lainlives/audio-separator-models/blob/3b39120409f3c2d50e9cc4c391f4169131e9d643/melband_roformer_inst_v1e_plus.ckpt) 直接估计伴奏，用原曲减伴奏得到人声 | 约 913 MB | 伴奏、人声，24 位 WAV |
+| 双模型 | 先跑 Unwa，再跑 [becruily Instrumental](https://huggingface.co/becruily/mel-band-roformer-instrumental)。用局部能量估计人声和伴奏密度，在无人声段平滑切回原曲，密集段最多混入 14.5% 的第二路伴奏 | 共约 1.83 GB，与纯伴奏共用 Unwa | 伴奏、人声，24 位 WAV |
+| 多轨 | [Demucs v4](https://github.com/facebookresearch/demucs) 和 [timcsy/demucs-web](https://github.com/timcsy/demucs-web)（MIT），ONNX Runtime Web 优先走 WebGPU，也可回退到 CPU | 约 181 MB | 人声、伴奏、鼓、贝斯、其他乐器，16 位 WAV |
+
+前两种模式需要 WebGPU 硬件加速，建议使用桌面版 Chrome。无可用显卡时会在下载前提示切换到多轨。双模型的自动判断可能受轻声、混响和背景和声影响，建议与纯伴奏对照试听。切换模式后可以直接重新分离同一个文件。
+
+`lib/roformer/weights.ts` 固定了这两个模型的版本、长度和 SHA-256。只读取检查通过的张量存储区，不反序列化 Python 对象。推理代码专用于这两个具有相同张量布局的检查点，更换权重时需要重新验证网络结构和音频输出。`spectrum.ts` 用 fft.js 对 44.1 kHz 立体声做短时傅里叶变换和重叠相加，`gpu.ts` 和 `shaders.ts` 执行 60 个频带的时域与频域注意力及掩码估计。双模型依次执行，一次只为一套模型分配 GPU 资源。模型权重和用户音频都不随代码分发。
+
+可用 `node --conditions=browser --experimental-wasm-modules --test tests/vocal-split.test.ts tests/sing-along.test.ts` 检查分帧、掩码还原、权重读取、混合和 WAV。浏览器验收时选用有权处理的本地文件，切换三种模式，检查试听、下载、取消和缓存复用。对照推理时用同一份 44.1 kHz 立体声的 11 秒输入，分别比较混合前的两路结果。
+
+跟唱录音：滚动歌词使用 [AMLL](https://github.com/amll-dev/applemusic-like-lyrics)（`@applemusic-like-lyrics/core`、`react`、`lyric`，**AGPL-3.0-only**）显示和解析歌词，歌词后面按封面颜色流动的背景也是它的（`BackgroundRender`），它依赖 [PixiJS](https://github.com/pixijs/pixijs)（MIT）。录音、多轨波形、电平表、延迟补偿和导出 WAV 使用 [waveform-playlist](https://github.com/naomiaro/waveform-playlist)（MIT），它底下是 [Tone.js](https://github.com/Tonejs/Tone.js)（MIT）、[styled-components](https://github.com/styled-components/styled-components)（MIT）和 `@dnd-kit`（MIT）；录音流程照它的录音示例写。伴奏分离沿用「人声伴奏分离」的多轨模式（demucs-web），分离结果用 [`idb-keyval`](https://github.com/jakearchibald/idb-keyval)（Apache-2.0）存在浏览器里。歌名、歌词和封面由 `src/app/api/netease/route.ts` 向网易云音乐的公开接口代取（浏览器不能直接跨域请求），不取音频，不带账号信息。
 
 因为用了 AGPL-3.0 的 AMLL，整个站点的源代码要向使用者公开：仓库需要是公开的，本项目自己的代码也按 AGPL-3.0 发布（见根目录的 `LICENSE`）。不想公开的话，把 `src/tools/sing-along/studio.tsx` 里的歌词组件换成 MIT 的 [`react-lrc`](https://github.com/mebtte/react-lrc)（只有逐行高亮，没有逐字）。
 

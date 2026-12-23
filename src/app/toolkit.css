@@ -177,6 +177,9 @@ input[type="range"]::-moz-range-thumb { width: 14px; height: 14px; border-radius
 
 /* 人声伴奏分离 */
 .split-name { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.split-modes { gap: 10px 16px; color: var(--muted); font-size: 13px; }
+.split-modes .link { margin-left: auto; }
+.split-modes .segmented button { white-space: nowrap; }
 .row.split-minor { margin-top: 6px; position: relative; }
 .row.split-minor::before { content: ""; position: absolute; left: 12px; right: 12px; top: -3px; height: 1px; background: var(--line); }
 .split-preview { display: flex; align-items: center; gap: 10px; height: 78px; }

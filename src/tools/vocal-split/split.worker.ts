@@ -1,7 +1,7 @@
 import type { Device, SplitRequest, SplitResponse, Stem } from './types';
 
 /**
- * 人声伴奏分离：模型和前后处理来自 timcsy/demucs-web（MIT），用 ONNX Runtime Web 运行。
+ * 多轨模式来自 timcsy/demucs-web（MIT），用 ONNX Runtime Web 运行。
  * 有显卡加速（WebGPU）就用，没有或者失败了退回 CPU（wasm，单线程，很慢）。
  */
 const RATE = 44100;
@@ -41,9 +41,20 @@ async function prepare(id: string) {
 }
 
 self.onmessage = async ({ data }: MessageEvent<SplitRequest>) => {
-  const { id, left, right } = data;
+  const { id, left, right, mode } = data;
   try {
     const { encodeWav } = await import('./lib/wav');
+    if (mode === 'unwa' || mode === 'blend') {
+      const started = performance.now();
+      const { separate } = await import('./lib/roformer/separate');
+      const result = await separate([left, right], mode === 'blend', event => post({ id, ...event }));
+      const stems = {
+        instrumental: encodeWav(...result.instrumental, RATE, 24),
+        vocals: encodeWav(...result.vocals, RATE, 24),
+      };
+      post({ kind: 'done', id, device: 'webgpu', seconds: (performance.now() - started) / 1000, stems });
+      return;
+    }
     let { processor, device } = await prepare(id);
     post({ kind: 'ready', id, device });
     const started = performance.now();
@@ -73,6 +84,7 @@ self.onmessage = async ({ data }: MessageEvent<SplitRequest>) => {
   } catch (error) {
     console.error(error);
     const text = error instanceof Error ? error.message : String(error);
-    post({ kind: 'error', id, error: /模型/.test(text) ? text : /fetch|network|load/i.test(text) ? '模型下载失败，请检查网络后重试' : '分离失败，可能是内存不够。可以换一首短一点的试试' });
+    const fallback = mode === 'demucs' ? '分离失败，可能是内存不够。可以换一首短一点的试试' : '显卡或内存无法完成分离，请尝试 Demucs 多轨模式';
+    post({ kind: 'error', id, error: /模型/.test(text) ? text : /fetch|network|load/i.test(text) ? '模型下载失败，请检查网络后重试' : fallback });
   }
 };
