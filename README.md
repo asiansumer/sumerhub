@@ -13,7 +13,7 @@ Sumer 的个人工具箱：常用的网页小工具放在一起，打开即用�
 | 抠图 | `/tools/remove-bg` | 去掉照片背景，导出透明 PNG 或换成纯色背景。模型是 [BiRefNet](https://github.com/ZhengPeng7/BiRefNet) 的轻量版，另有一个抠镂空细节的备用模型 |
 | 音频分析 | `/tools/audio-analyze` | BPM、调性、Camelot 编号、响度（LUFS）、波形和试听。灵感来自 [Tunebat](https://tunebat.com/Analyzer) |
 | 音频转换 | `/tools/audio-convert` | MP3、WAV、FLAC、M4A、OGG 互转，也能从 MP4、MOV 等视频里取出声音；已经是目标格式时原样取出不重新编码。核心来自 [Mediabunny](https://github.com/Vanilagy/mediabunny) |
-| 人声伴奏分离 | `/tools/vocal-split` | 默认用 MelBand RoFormer 分离伴奏和人声，也可切换到双模型或 Demucs 多轨，试听并下载 WAV |
+| 人声伴奏分离 | `/tools/vocal-split` | 默认用 Unwa + becruily 双模型分离伴奏和人声，也可切换到单模型「纯伴奏」或 Demucs 多轨，试听并下载 WAV |
 | 节拍器和调音器 | `/tools/metronome-tuner` | 节拍器（调度移植自 [cwilso/metronome](https://github.com/cwilso/metronome)）和调音器（[pitchy](https://github.com/ianprime0509/pitchy)）放在一个工具里，用标签切换，`#tuner` 直接打开调音器 |
 | 代码小工具 | `/tools/code-tools` | 五个标签：JSON 整理（含自动修复）、代码格式化（HTML、CSS、JS、SQL）、正则测试、Markdown 预览、JWT 解码。`#format`、`#regex`、`#markdown`、`#jwt` 直接打开对应标签 |
 | 生成与转换 | `/tools/generators` | 五个标签：二维码生成和识别、随机密码 / UUID / 短 ID、哈希（MD5、SHA-1、SHA-256、SHA-512，文字或文件）、颜色换算、时间戳转换。`#random`、`#hash`、`#color`、`#time` 直接打开对应标签 |
@@ -130,8 +130,8 @@ PDF 合并拆分使用 [`pdf-lib`](https://github.com/Hopding/pdf-lib)（MIT）�
 
 | 模式 | 模型和用途 | 首次下载 | 输出 |
 | --- | --- | --- | --- |
-| 纯伴奏（默认） | [Unwa Inst V1 (E) Plus](https://huggingface.co/lainlives/audio-separator-models/blob/3b39120409f3c2d50e9cc4c391f4169131e9d643/melband_roformer_inst_v1e_plus.ckpt) 直接估计伴奏，用原曲减伴奏得到人声 | 约 913 MB | 伴奏、人声，24 位 WAV |
-| 双模型 | 先跑 Unwa，再跑 [becruily Instrumental](https://huggingface.co/becruily/mel-band-roformer-instrumental)。用局部能量估计人声和伴奏密度，在无人声段平滑切回原曲，密集段最多混入 14.5% 的第二路伴奏 | 共约 1.83 GB，与纯伴奏共用 Unwa | 伴奏、人声，24 位 WAV |
+| 纯伴奏 | [Unwa Inst V1 (E) Plus](https://huggingface.co/lainlives/audio-separator-models/blob/3b39120409f3c2d50e9cc4c391f4169131e9d643/melband_roformer_inst_v1e_plus.ckpt) 直接估计伴奏，用原曲减伴奏得到人声 | 约 913 MB | 伴奏、人声，24 位 WAV |
+| 双模型（默认） | 先跑 Unwa，再跑 [becruily Instrumental](https://huggingface.co/becruily/mel-band-roformer-instrumental)。用局部能量估计人声和伴奏密度，在无人声段平滑切回原曲，密集段最多混入 14.5% 的第二路伴奏 | 共约 1.83 GB，与纯伴奏共用 Unwa | 伴奏、人声，24 位 WAV |
 | 多轨 | [Demucs v4](https://github.com/facebookresearch/demucs) 和 [timcsy/demucs-web](https://github.com/timcsy/demucs-web)（MIT），ONNX Runtime Web 优先走 WebGPU，也可回退到 CPU | 约 181 MB | 人声、伴奏、鼓、贝斯、其他乐器，16 位 WAV |
 
 前两种模式需要 WebGPU 硬件加速，建议使用桌面版 Chrome。无可用显卡时会在下载前提示切换到多轨。双模型的自动判断可能受轻声、混响和背景和声影响，建议与纯伴奏对照试听。切换模式后可以直接重新分离同一个文件。
