@@ -10,7 +10,8 @@ import { allowFolder, canConnect, chooseFolder, filterEntries, findSong, forgetF
 import { parseLink } from './lib/link';
 import { buildLyrics, type Lyrics, type RawLyrics } from './lib/lyrics';
 import { MAX_FILE_SIZE, MAX_SECONDS, decode, openSource, type Source } from './lib/source';
-import { fingerprint, loadStems, saveStems, split, type SplitMode } from './lib/stems';
+import { fingerprint, loadStems, saveStems } from '../vocal-split/lib/stem-cache';
+import { split, type SplitMode } from './lib/stems';
 import SingAlongPreview from './preview';
 import type { StemBuffers } from './studio';
 
@@ -24,7 +25,7 @@ const LOOKS_PLAIN = /伴奏|消音|instrumental|karaoke|off[ _-]?vocal|\binst\b/
 
 type Brief = { id: string; title: string; artists: string[]; album: string; cover: string; duration: number };
 type Song = Brief & { raw: RawLyrics };
-type Audio = { key: string; source: Source; buffer: AudioBuffer; plain: boolean };
+type Audio = { key: string | null; source: Source; buffer: AudioBuffer; plain: boolean };
 type Split =
   | { phase: 'download'; stage: string; loaded: number; total: number }
   | { phase: 'loading'; stage: string }
@@ -52,7 +53,7 @@ export default function SingAlong() {
   const [audio, setAudio] = useState<Audio | null>(null);
   const [opening, setOpening] = useState('');
   const [fileMessage, setFileMessage] = useState('');
-  const [stems, setStems] = useState<StemBuffers | null>(null);
+  const [stems, setStems] = useState<(StemBuffers & { cache: 'hit' | 'saved' | 'unavailable' }) | null>(null);
   const [instrumental, setInstrumental] = useState<Blob | null>(null);
   const [splitting, setSplitting] = useState<Split | null>(null);
   const [library, setLibrary] = useState<Library>({ state: 'none', name: '', entries: [], reading: false });
@@ -126,10 +127,12 @@ export default function SingAlong() {
     run.current = job;
     job.result.then(async blobs => {
       if (token.current !== mine) return;
-      void saveStems(target.key, mode, blobs);
-      const [instrumental, vocals] = await Promise.all([decode(blobs.instrumental), decode(blobs.vocals)]);
+      const [instrumental, vocals, saved] = await Promise.all([
+        decode(blobs.instrumental), decode(blobs.vocals), saveStems(target.key, mode, blobs),
+      ]);
       if (token.current !== mine) return;
-      setStems({ instrumental, vocals }); setInstrumental(blobs.instrumental); setSplitting(null);
+      setStems({ instrumental, vocals, cache: saved ? 'saved' : 'unavailable' });
+      setInstrumental(blobs.instrumental); setSplitting(null);
     }).catch(error => {
       if (token.current === mine) setSplitting({ phase: 'error', mode, error: error instanceof Error ? error.message : '分离失败。' });
     });
@@ -137,12 +140,18 @@ export default function SingAlong() {
 
   /** 找上次分离好的伴奏，没有就开始分离。 */
   const prepareStems = useCallback(async (target: Audio, mine: number, mode: SplitMode = 'blend') => {
-    const saved = await loadStems(target.key, mode);
+    const saved = await loadStems(target.key, mode, 'sing-along');
     if (token.current !== mine) return;
-    if (!saved) { startSplit(target, mine, mode); return; }
-    const [instrumental, vocals] = await Promise.all([decode(saved.instrumental), decode(saved.vocals)]);
-    if (token.current !== mine) return;
-    setStems({ instrumental, vocals }); setInstrumental(saved.instrumental); setSplitting(null);
+    if (saved) {
+      try {
+        const [instrumental, vocals] = await Promise.all([decode(saved.stems.instrumental), decode(saved.stems.vocals)]);
+        if (token.current !== mine) return;
+        setStems({ instrumental, vocals, cache: 'hit' });
+        setInstrumental(saved.stems.instrumental); setSplitting(null);
+        return;
+      } catch { /* 浏览器读不出旧分轨时，重新分离原曲。 */ }
+    }
+    if (token.current === mine) startSplit(target, mine, mode);
   }, [startSplit]);
 
   const pick = useCallback(async (link: string): Promise<Song | null> => {
@@ -461,7 +470,12 @@ export default function SingAlong() {
                 </>
               ) : audio.plain ? (
                 <><span className="sing-chip-text">当作伴奏直接用</span><button className="link" onClick={splitNow}>里面有人声，分离一下</button></>
-              ) : stems ? <span className="sing-chip-text done">伴奏已分好</span> : null}
+              ) : stems ? (
+                <span className="sing-chip-text done">
+                  {stems.cache === 'hit' ? '已从本机缓存载入伴奏' : '伴奏已分好'}
+                  {stems.cache === 'unavailable' && <small>浏览器未能保存本次分轨</small>}
+                </span>
+              ) : null}
             </div>
           )}
         </header>
@@ -561,7 +575,7 @@ export default function SingAlong() {
         <div><dt>怎么用</dt><dd>在网易云里点「分享」→「复制链接」，贴到上面，歌词马上出来。声音用你下载到电脑里的那一份：连接过下载文件夹的话会自动找到，没连就把文件拖进来。然后戴上耳机，点红色的录音键。</dd></div>
         <div><dt>为什么要下载的文件</dt><dd>网易云只把歌词、歌名和封面给网站，歌曲的声音要登录以后在它自己的 App 里才拿得到。这里不碰你的账号，所以声音用你自己下载好的文件。</dd></div>
         <div><dt>录音</dt><dd>请戴耳机，不然伴奏会被麦克风录进去。有线耳机最准；蓝牙耳机录出来对不齐时，在设置里填「延迟补偿」。重录某一句，就把播放头放回那一句再录，新的会盖掉旧的；录坏了可以撤销。</dd></div>
-        <div><dt>隐私</dt><dd>歌和录音都只在浏览器里处理，不会上传。只有找歌词和封面时，会把链接或歌名发给本站，再由本站去问网易云。分离好的伴奏存在浏览器里（最近 5 首），同一首歌下次不用再等。</dd></div>
+        <div><dt>隐私</dt><dd>歌和录音都只在浏览器里处理，不会上传。只有找歌词和封面时，会把链接或歌名发给本站，再由本站去问网易云。与「人声伴奏分离」共用本机最近 5 次分离结果。同一浏览器里选相同文件和模式，就能直接使用已有分轨。</dd></div>
       </dl>
       <p className="fine">
         滚动歌词用的是 <a href="https://github.com/amll-dev/applemusic-like-lyrics" target="_blank" rel="noopener noreferrer">AMLL</a>（AGPL-3.0），

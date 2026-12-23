@@ -134,13 +134,15 @@ PDF 合并拆分使用 [`pdf-lib`](https://github.com/Hopding/pdf-lib)（MIT）�
 | 双模型（默认） | 先跑 Unwa，再跑 [becruily Instrumental](https://huggingface.co/becruily/mel-band-roformer-instrumental)。用局部能量估计人声和伴奏密度，在无人声段平滑切回原曲，密集段最多混入 14.5% 的第二路伴奏 | 共约 1.83 GB，与纯伴奏共用 Unwa | 伴奏、人声，24 位 WAV |
 | 多轨 | [Demucs v4](https://github.com/facebookresearch/demucs) 和 [timcsy/demucs-web](https://github.com/timcsy/demucs-web)（MIT），ONNX Runtime Web 优先走 WebGPU，也可回退到 CPU | 约 181 MB | 人声、伴奏、鼓、贝斯、其他乐器，16 位 WAV |
 
+「人声伴奏分离」和「跟唱录音」通过 `vocal-split/lib/stem-cache.ts` 共用 IndexedDB 中最近 5 次分离结果。用同一浏览器、同一网站和相同模式再次选择原文件时，两个方向都能直接读取已有分轨。只改文件名仍可匹配，重新编码或修改标签后文件内容会变化。不同模式按文件内容的 SHA-256 和模式分别存储。旧的跟唱双模型缓存继续可用。旧 Demucs 缓存只有两轨，跟唱可以使用，导出五轨需要重新分离。缓存不可用或分轨不完整时，仍可正常分离。清理网站数据会清除缓存。
+
 前两种模式需要 WebGPU 硬件加速，建议使用桌面版 Chrome。无可用显卡时会在下载前提示切换到多轨。双模型的自动判断可能受轻声、混响和背景和声影响，建议与纯伴奏对照试听。切换模式后可以直接重新分离同一个文件。
 
 `lib/roformer/weights.ts` 固定了这两个模型的版本、长度和 SHA-256。只读取检查通过的张量存储区，不反序列化 Python 对象。推理代码专用于这两个具有相同张量布局的检查点，更换权重时需要重新验证网络结构和音频输出。`spectrum.ts` 用 fft.js 对 44.1 kHz 立体声做短时傅里叶变换和重叠相加，`gpu.ts` 和 `shaders.ts` 执行 60 个频带的时域与频域注意力及掩码估计。双模型依次执行，一次只为一套模型分配 GPU 资源。模型权重和用户音频都不随代码分发。
 
 可用 `node --conditions=browser --experimental-wasm-modules --test tests/vocal-split.test.ts tests/sing-along.test.ts` 检查分帧、掩码还原、权重读取、混合和 WAV。浏览器验收时选用有权处理的本地文件，切换三种模式，检查试听、下载、取消和缓存复用。对照推理时用同一份 44.1 kHz 立体声的 11 秒输入，分别比较混合前的两路结果。
 
-跟唱录音：滚动歌词使用 [AMLL](https://github.com/amll-dev/applemusic-like-lyrics)（`@applemusic-like-lyrics/core`、`react`、`lyric`，**AGPL-3.0-only**）显示和解析歌词，歌词后面按封面颜色流动的背景也是它的（`BackgroundRender`），它依赖 [PixiJS](https://github.com/pixijs/pixijs)（MIT）。录音、多轨波形、电平表、延迟补偿和导出 WAV 使用 [waveform-playlist](https://github.com/naomiaro/waveform-playlist)（MIT），它底下是 [Tone.js](https://github.com/Tonejs/Tone.js)（MIT）、[styled-components](https://github.com/styled-components/styled-components)（MIT）和 `@dnd-kit`（MIT）；录音流程照它的录音示例写。伴奏默认使用「人声伴奏分离」的双模型模式（Unwa + becruily，首次共约 1.83 GB），共用模型缓存。分离失败时可手动改用 Demucs。两种模式分别缓存分离结果，旧版 Demucs 缓存只在选择 Demucs 时使用。分离结果用 [`idb-keyval`](https://github.com/jakearchibald/idb-keyval)（Apache-2.0）存在浏览器里。歌名、歌词和封面由 `src/app/api/netease/route.ts` 向网易云音乐的公开接口代取（浏览器不能直接跨域请求），不取音频，不带账号信息。
+跟唱录音：滚动歌词使用 [AMLL](https://github.com/amll-dev/applemusic-like-lyrics)（`@applemusic-like-lyrics/core`、`react`、`lyric`，**AGPL-3.0-only**）显示和解析歌词，歌词后面按封面颜色流动的背景也是它的（`BackgroundRender`），它依赖 [PixiJS](https://github.com/pixijs/pixijs)（MIT）。录音、多轨波形、电平表、延迟补偿和导出 WAV 使用 [waveform-playlist](https://github.com/naomiaro/waveform-playlist)（MIT），它底下是 [Tone.js](https://github.com/Tonejs/Tone.js)（MIT）、[styled-components](https://github.com/styled-components/styled-components)（MIT）和 `@dnd-kit`（MIT）；录音流程照它的录音示例写。伴奏默认使用「人声伴奏分离」的双模型模式（Unwa + becruily，首次共约 1.83 GB），共用模型和分轨缓存。分离失败时可手动改用 Demucs。分离结果用 [`idb-keyval`](https://github.com/jakearchibald/idb-keyval)（Apache-2.0）存在浏览器里。歌名、歌词和封面由 `src/app/api/netease/route.ts` 向网易云音乐的公开接口代取（浏览器不能直接跨域请求），不取音频，不带账号信息。
 
 因为用了 AGPL-3.0 的 AMLL，整个站点的源代码要向使用者公开：仓库需要是公开的，本项目自己的代码也按 AGPL-3.0 发布（见根目录的 `LICENSE`）。不想公开的话，把 `src/tools/sing-along/studio.tsx` 里的歌词组件换成 MIT 的 [`react-lrc`](https://github.com/mebtte/react-lrc)（只有逐行高亮，没有逐字）。
 

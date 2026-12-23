@@ -4,7 +4,7 @@ export type Device = 'webgpu' | 'wasm';
 
 export type Mode = 'unwa' | 'blend' | 'demucs';
 export type SplitRequest = { id: string; left: Float32Array; right: Float32Array; mode: Mode };
-type Stems = Record<'vocals' | 'instrumental', Blob> & Partial<Record<'drums' | 'bass' | 'other', Blob>>;
+export type Stems = Record<'vocals' | 'instrumental', Blob> & Partial<Record<'drums' | 'bass' | 'other', Blob>>;
 
 export type SplitResponse =
   | { kind: 'loading'; id: string; model: string }
